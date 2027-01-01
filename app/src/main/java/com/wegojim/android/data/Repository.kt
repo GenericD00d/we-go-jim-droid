@@ -31,6 +31,9 @@ private data class SeedExercise(
     @SerialName("secondary_muscles") val secondary: List<Int> = emptyList(),
 )
 
+/** A saved workout, and the template its schedule moved on to, if any. */
+data class FinishedWorkout(val id: String, val nextUp: String?)
+
 class Repository(
     private val context: Context,
     private val db: AppDatabase,
@@ -43,6 +46,7 @@ class Repository(
     val workouts: Flow<List<WorkoutEntity>> = db.workouts().all()
     val exerciseBests: Flow<List<ExerciseBest>> = db.workouts().exerciseBests()
     val facts: Flow<List<SetFactEntity>> = db.workouts().allFacts()
+    val schedule: Flow<WorkoutSchedule?> = db.schedule().observe()
 
     fun exercise(uuid: String) = db.exercises().byUuid(uuid)
     fun workout(id: String) = db.workouts().byId(id)
@@ -133,6 +137,16 @@ class Repository(
         db.templates().deleteFolder(id)
     }
 
+    suspend fun saveSchedule(name: String, steps: List<ScheduleStep>, startingStepId: String?) = db.withTransaction {
+        db.schedule().upsert(WorkoutSchedule.save(db.schedule().get(), name, steps, startingStepId))
+    }
+
+    suspend fun updateSchedule(transform: (WorkoutSchedule) -> WorkoutSchedule) = db.withTransaction {
+        db.schedule().get()?.let { db.schedule().upsert(transform(it)) }
+    }
+
+    suspend fun deleteSchedule() = db.schedule().delete()
+
     suspend fun saveAsTemplate(name: String, exercises: List<ExerciseEntry>, cardio: List<CardioBlock>, notes: String = ""): String {
         val template = TemplateEntity(
             name = name.trim(),
@@ -188,6 +202,7 @@ class Repository(
             CustomExerciseBackup(it.uuid, it.name, it.category, it.equipment, it.primaryMuscles, it.secondaryMuscles, it.cardioProfile)
         },
         cardioRoutes = withContext(Dispatchers.IO) { savedRoutes() },
+        workoutSchedule = db.schedule().get(),
     ))
 
     /** Completed routes that belong to saved workouts; live or orphaned ones stay out of backups. */
@@ -203,6 +218,7 @@ class Repository(
     suspend fun restoreBackup(text: String, keepRouteIds: Set<String> = emptySet()): BackupFile {
         val backup = runCatching { AppJson.decodeFromString(BackupFile.serializer(), text) }
             .getOrElse { throw IllegalArgumentException("This file isn't a We Go Jim backup.") }
+        require(backup.workoutSchedule?.isValid != false) { "The workout schedule in this backup is damaged." }
         val owners = backup.workouts.flatMap { w -> w.cardio.map { it.id to w.id } }.toMap()
         val restoredRoutes = backup.cardioRoutes.filter { owners[it.activityId] == it.sessionId && it.isValid() }
         db.withTransaction {
@@ -211,6 +227,8 @@ class Repository(
             db.templates().deleteAll()
             db.templates().deleteAllFolders()
             db.exercises().deleteAllCustom()
+            db.schedule().delete()
+            backup.workoutSchedule?.let { db.schedule().upsert(it.copy(id = 0)) }
             db.exercises().upsert(backup.customExercises.map {
                 ExerciseEntity(it.uuid, it.name, it.category, it.equipment, "", it.primaryMuscles, it.secondaryMuscles, "", it.cardioProfile, true)
             })
@@ -231,23 +249,29 @@ class Repository(
 
     /**
      * Commits an active workout to history. Only completed sets are kept and
-     * exercises without any completed set are dropped. Returns the saved id,
-     * or null when nothing was logged.
+     * exercises without any completed set are dropped. The schedule it was
+     * started from advances in the same transaction. Returns null when
+     * nothing was logged.
      */
-    suspend fun finishWorkout(active: ActiveWorkout, endedAt: Long = System.currentTimeMillis()): String? {
+    suspend fun finishWorkout(active: ActiveWorkout, endedAt: Long = System.currentTimeMillis()): FinishedWorkout? {
         val exercises = completedOnly(active.exercises)
         val cardio = completedCardio(active.cardio, endedAt)
         if (exercises.isEmpty() && cardio.isEmpty()) return null
-        return saveWorkout(
-            id = active.id,
-            templateId = active.templateId,
-            name = active.name,
-            notes = active.notes,
-            startedAt = active.startedAt,
-            endedAt = endedAt,
-            exercises = exercises,
-            cardio = cardio,
-        )
+        return db.withTransaction {
+            val id = saveWorkout(
+                id = active.id,
+                templateId = active.templateId,
+                name = active.name,
+                notes = active.notes,
+                startedAt = active.startedAt,
+                endedAt = endedAt,
+                exercises = exercises,
+                cardio = cardio,
+            )
+            val advanced = active.scheduleTurnId?.let { db.schedule().get()?.advancedAfter(it, active.templateId) }
+            if (advanced != null) db.schedule().upsert(advanced)
+            FinishedWorkout(id, advanced?.nextStep?.let { db.templates().get(it.templateId)?.name })
+        }
     }
 
     /** Re-saves an edited completed workout, recomputing facts and PRs. */

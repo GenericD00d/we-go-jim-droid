@@ -107,6 +107,7 @@ data class ExerciseBest(
 // Top-level so Room's KSP pass doesn't need to resolve the plugin-generated serializer type.
 private val exerciseListSerializer by lazy { ListSerializer(ExerciseEntry.serializer()) }
 private val cardioListSerializer by lazy { ListSerializer(CardioBlock.serializer()) }
+private val stepListSerializer by lazy { ListSerializer(ScheduleStep.serializer()) }
 
 class Converters {
     @TypeConverter
@@ -120,6 +121,12 @@ class Converters {
 
     @TypeConverter
     fun toCardio(value: String): List<CardioBlock> = AppJson.decodeFromString(cardioListSerializer, value)
+
+    @TypeConverter
+    fun fromSteps(value: List<ScheduleStep>): String = AppJson.encodeToString(stepListSerializer, value)
+
+    @TypeConverter
+    fun toSteps(value: String): List<ScheduleStep> = AppJson.decodeFromString(stepListSerializer, value)
 
     @TypeConverter
     fun fromUnit(value: LoadUnit): String = value.name
@@ -198,6 +205,21 @@ interface TemplateDao {
 }
 
 @Dao
+interface ScheduleDao {
+    @Query("SELECT * FROM workout_schedule LIMIT 1")
+    fun observe(): Flow<WorkoutSchedule?>
+
+    @Query("SELECT * FROM workout_schedule LIMIT 1")
+    suspend fun get(): WorkoutSchedule?
+
+    @Upsert
+    suspend fun upsert(schedule: WorkoutSchedule)
+
+    @Query("DELETE FROM workout_schedule")
+    suspend fun delete()
+}
+
+@Dao
 interface WorkoutDao {
     @Query("SELECT * FROM workouts ORDER BY startedAt DESC")
     fun all(): Flow<List<WorkoutEntity>>
@@ -259,19 +281,20 @@ interface WorkoutDao {
 }
 
 @Database(
-    entities = [ExerciseEntity::class, TemplateEntity::class, TemplateFolderEntity::class, WorkoutEntity::class, SetFactEntity::class],
-    version = 2,
+    entities = [ExerciseEntity::class, TemplateEntity::class, TemplateFolderEntity::class, WorkoutEntity::class, SetFactEntity::class, WorkoutSchedule::class],
+    version = 3,
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun exercises(): ExerciseDao
     abstract fun templates(): TemplateDao
     abstract fun workouts(): WorkoutDao
+    abstract fun schedule(): ScheduleDao
 
     companion object {
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "wgj.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -279,6 +302,12 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE templates ADD COLUMN cardio TEXT NOT NULL DEFAULT '[]'")
                 db.execSQL("ALTER TABLE workouts ADD COLUMN cardio TEXT NOT NULL DEFAULT '[]'")
                 db.execSQL("CREATE TABLE IF NOT EXISTS template_folders (id TEXT NOT NULL, name TEXT NOT NULL, sortOrder INTEGER NOT NULL, PRIMARY KEY(id))")
+            }
+        }
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS workout_schedule (id INTEGER NOT NULL, name TEXT NOT NULL, steps TEXT NOT NULL, nextStepId TEXT NOT NULL, turnId TEXT NOT NULL, PRIMARY KEY(id))")
             }
         }
     }

@@ -9,7 +9,6 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 private fun Long.localDate(): LocalDate = Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).toLocalDate()
 fun weekStartOf(date: LocalDate): LocalDate = date.with(WeekFields.of(Locale.getDefault()).dayOfWeek(), 1)
@@ -341,92 +340,144 @@ object Consistency {
 
 // endregion
 
-// region Weekly coach brief (port of WeeklyCoachInsightService + fallback narrative)
+// region Coach brief (port of WeeklyCoachInsightService + the measured recap)
 
 data class CoachSignal(val exerciseUuid: String, val name: String, val deltaPct: Double) {
-    val summary: String get() = "$name is ${if (deltaPct > 0) "up" else "down"} ${"%.1f".format(abs(deltaPct))}% vs the six-week baseline."
+    val summary: String get() = "You logged ${percent(deltaPct)} ${if (deltaPct > 0) "more" else "less"} work per session for $name."
 }
 
+data class CoachFollowUp(val question: String, val answer: String)
+
 data class CoachBrief(
-    val headline: String,
-    val body: String,
-    val whatImproved: String,
-    val whatChanged: String,
-    val whyFlat: String,
+    /** The last seven days, both ends included. */
+    val period: ClosedRange<LocalDate>,
+    /** From the start of the oldest compared period to the end of the newest. */
+    val baseline: ClosedRange<LocalDate>?,
+    val baselinePeriods: Int,
+    val workouts: Int,
+    /** These stay null, and the lists empty, until there is enough history to compare. */
+    val averageWorkouts: Double?,
+    val volumeDelta: Double?,
     val rising: List<CoachSignal>,
     val watch: List<CoachSignal>,
-)
+    val recap: String,
+    val preview: String?,
+    val followUps: List<CoachFollowUp>,
+) {
+    val canCompare: Boolean get() = averageWorkouts != null
+}
+
+private fun oneDecimal(value: Double): String = java.text.DecimalFormat("#,##0.#").format(value)
+private fun percent(value: Double): String = oneDecimal(abs(value)) + "%"
 
 object WeeklyCoach {
-    private const val BASELINE_WEEKS = 6
+    private const val BASELINE_PERIODS = 6
+    private const val DAYS = 7L
+    private val assisted = Regex("\\bassisted\\b", RegexOption.IGNORE_CASE)
 
-    private class Bucket {
+    private class Work(var name: String) {
+        var total = 0.0
         val sessions = mutableSetOf<String>()
-        var volume = 0.0
-        val effort = mutableMapOf<String, Double>()
-        val names = mutableMapOf<String, String>()
+        val perSession: Double get() = total / sessions.size
     }
 
-    fun build(facts: List<SetFactEntity>, today: LocalDate = LocalDate.now()): CoachBrief {
-        val thisWeek = weekStartOf(today)
-        val current = Bucket()
-        val baseline = sortedMapOf<LocalDate, Bucket>(compareByDescending { it })
-        facts.filter { !it.isWarmup }.forEach { f ->
-            val week = weekStartOf(f.completedAt.localDate())
-            val bucket = when {
-                week == thisWeek -> current
-                week < thisWeek -> baseline.getOrPut(week) { Bucket() }
-                else -> return@forEach
+    private class Bucket(facts: List<SetFactEntity>, weighted: Set<String>) {
+        val sessions = facts.map { it.workoutId }.toSet()
+        var volume = 0.0
+        val work = mutableMapOf<String, Work>()
+
+        init {
+            // Assistance is not work done: more of it makes the set easier.
+            facts.filterNot { assisted.containsMatchIn(it.exerciseName) }.forEach { f ->
+                volume += f.volumeKg
+                val effort = when {
+                    f.exerciseUuid in weighted -> f.volumeKg
+                    f.unit == LoadUnit.bodyweight -> f.reps.toDouble()
+                    else -> 0.0
+                }
+                if (effort > 0) work.getOrPut(f.exerciseUuid) { Work(f.exerciseName) }.apply {
+                    name = f.exerciseName
+                    total += effort
+                    sessions += f.workoutId
+                }
             }
-            bucket.sessions += f.workoutId
-            bucket.volume += f.volumeKg
-            val effort = if (f.volumeKg > 0) f.volumeKg else f.reps.toDouble()
-            bucket.effort[f.exerciseUuid] = (bucket.effort[f.exerciseUuid] ?: 0.0) + effort
-            bucket.names[f.exerciseUuid] = f.exerciseName
         }
-        val weeks = baseline.values.take(BASELINE_WEEKS)
-        val workouts = current.sessions.size
-        val countSentence = "You logged ${if (workouts == 1) "1 workout" else "$workouts workouts"} this week."
-        if (weeks.size < BASELINE_WEEKS) {
-            val fallback = "Not enough recent training history to build a stable weekly baseline."
-            return CoachBrief("Weekly Coach Recap", fallback, fallback, fallback, fallback, emptyList(), emptyList())
+    }
+
+    /**
+     * Compares the last seven days with the six latest earlier seven-day
+     * periods that have workouts, skipping empty ones.
+     */
+    fun build(facts: List<SetFactEntity>, today: LocalDate = LocalDate.now()): CoachBrief {
+        val byDay = facts.filter { !it.isWarmup }.sortedBy { it.completedAt }.groupByTo(java.util.TreeMap()) { it.completedAt.localDate() }
+        fun within(start: LocalDate, end: LocalDate) = byDay.subMap(start, end).values.flatten()
+        val start = today.minusDays(DAYS - 1)
+        val recentFacts = within(start, today.plusDays(1))
+        val starts = mutableListOf<LocalDate>()
+        var before = start
+        while (starts.size < BASELINE_PERIODS) {
+            val latest = byDay.lowerKey(before) ?: break
+            val emptyPeriods = (ChronoUnit.DAYS.between(latest, before) - 1) / DAYS
+            before = before.minusDays((emptyPeriods + 1) * DAYS)
+            starts += before
         }
-        val volumeDelta = pct(current.volume, weeks.sumOf { it.volume } / weeks.size)
-        val consistency = (workouts - weeks.sumOf { it.sessions.size }.toDouble() / weeks.size).roundToInt()
-        val uuids = (current.effort.keys + weeks.flatMap { it.effort.keys }).toSortedSet()
-        val signals = uuids.mapNotNull { id ->
-            val now = current.effort[id] ?: 0.0
-            val base = weeks.sumOf { it.effort[id] ?: 0.0 } / BASELINE_WEEKS
-            val d = pct(now, base)
-            if (d == 0.0) null else CoachSignal(id, current.names[id] ?: weeks.firstNotNullOfOrNull { it.names[id] } ?: "Exercise", d)
+        val baselineFacts = starts.map { within(it, it.plusDays(DAYS)) }
+        val weighted = (recentFacts + baselineFacts.flatten()).filter { it.volumeKg > 0 }.map { it.exerciseUuid }.toSet()
+        val recent = Bucket(recentFacts, weighted)
+        val earlier = baselineFacts.map { Bucket(it, weighted) }
+
+        val workouts = recent.sessions.size
+        val blocker = when {
+            workouts == 0 -> "No strength workouts were logged in the last 7 days."
+            earlier.size < BASELINE_PERIODS -> "Coach compares your training once you have six earlier seven-day periods with logged workouts."
+            else -> null
+        }
+        val brief = CoachBrief(
+            period = start..today,
+            baseline = starts.lastOrNull()?.let { it..starts.first().plusDays(DAYS - 1) },
+            baselinePeriods = earlier.size,
+            workouts = workouts,
+            averageWorkouts = null, volumeDelta = null, rising = emptyList(), watch = emptyList(),
+            recap = blocker.orEmpty(),
+            preview = if (workouts == 0) null else "Building your baseline",
+            followUps = emptyList(),
+        )
+        if (blocker != null) return brief
+
+        val average = earlier.sumOf { it.sessions.size }.toDouble() / earlier.size
+        val averageVolume = earlier.sumOf { it.volume } / earlier.size
+        val volumeDelta = if (recent.volume > 0 && averageVolume > 0) pct(recent.volume, averageVolume) else null
+        // Only lifts done in both are compared, so a skipped exercise never reads as a drop.
+        val signals = recent.work.mapNotNull { (id, now) ->
+            val prior = earlier.mapNotNull { it.work[id] }
+            if (prior.isEmpty()) return@mapNotNull null
+            val delta = pct(now.perSession, prior.sumOf { it.total } / prior.sumOf { it.sessions.size })
+            if (delta == 0.0) null else CoachSignal(id, now.name, delta)
         }
         val rising = signals.filter { it.deltaPct > 0 }.sortedWith(compareByDescending<CoachSignal> { it.deltaPct }.thenBy { it.name }).take(3)
         val watch = signals.filter { it.deltaPct < 0 }.sortedWith(compareBy<CoachSignal> { it.deltaPct }.thenBy { it.name }).take(3)
 
-        fun volumeSentence() = when {
-            volumeDelta > 0 -> "Total training volume is up ${"%.1f".format(volumeDelta)}% vs your recent baseline."
-            volumeDelta < 0 -> "Total training volume is down ${"%.1f".format(abs(volumeDelta))}% vs your recent baseline."
-            else -> "Total training volume is in line with your recent baseline."
+        val volumeChange = volumeDelta?.let { "${percent(it)} ${if (it > 0) "more" else "less"} lifting volume than usual" }
+        val volume = when (volumeDelta) {
+            null -> null
+            0.0 -> "Your lifting volume matched your usual amount."
+            else -> "You logged $volumeChange."
         }
-        fun consistencySentence(d: Int, positive: Boolean) =
-            "You trained $d ${if (d == 1) "session" else "sessions"} ${if (positive) "more" else "fewer"} than your recent baseline."
-
-        val headline = when {
-            rising.isNotEmpty() -> "${rising.first().name} Led The Week"
-            watch.isNotEmpty() -> "${watch.first().name} Needs Attention"
-            volumeDelta > 0 -> "Volume Moved Up"
-            volumeDelta < 0 -> "Volume Moved Down"
-            else -> "Weekly Coach Recap"
-        }
-        val body = listOfNotNull(countSentence, rising.firstOrNull()?.summary, watch.firstOrNull()?.summary ?: volumeSentence()).joinToString(" ")
-        val improved = rising.firstOrNull()?.summary
-            ?: if (volumeDelta > 0) volumeSentence() else if (consistency > 0) consistencySentence(consistency, true)
-            else "This week stayed steady without a standout improvement signal yet."
-        val changed = "$countSentence " + (rising.firstOrNull()?.summary ?: watch.firstOrNull()?.summary ?: volumeSentence())
-        val flat = watch.firstOrNull()?.summary
-            ?: if (volumeDelta < 0) volumeSentence() else if (consistency < 0) consistencySentence(-consistency, false)
-            else "There is not a clear drop-off signal in this snapshot yet."
-        return CoachBrief(headline, body, improved, changed, flat, rising, watch)
+        val frequency = "You logged ${if (workouts == 1) "one strength workout" else "$workouts strength workouts"}. " +
+            "Your baseline averages ${oneDecimal(average)} per 7-day period."
+        return brief.copy(
+            averageWorkouts = average,
+            volumeDelta = volumeDelta,
+            rising = rising,
+            watch = watch,
+            recap = rising.firstOrNull()?.summary ?: volume ?: frequency,
+            preview = rising.firstOrNull()?.summary ?: if (volumeDelta == 0.0) "Lifting volume matched your usual amount" else volumeChange,
+            followUps = listOfNotNull(
+                (rising.firstOrNull()?.summary ?: volume?.takeIf { volumeDelta!! > 0 })?.let { CoachFollowUp("Where did I do more?", it) },
+                CoachFollowUp("How does it compare?", frequency),
+                (watch.firstOrNull()?.summary ?: volume?.takeIf { volumeDelta!! < 0 })?.let { CoachFollowUp("Where did I do less?", it) },
+            ),
+        )
     }
 }
 

@@ -43,6 +43,10 @@ class ActiveWorkoutStore(
         _state.drop(1).debounce(300).onEach { persist(it) }.flowOn(Dispatchers.IO).launchIn(scope)
     }
 
+    /** The latest workout that advanced the schedule, for "Next up" on its summary. */
+    var lastScheduled: FinishedWorkout? = null
+        private set
+
     val isActive: Boolean get() = _state.value != null
 
     fun startEmpty() = start(ActiveWorkout(name = "Workout"))
@@ -54,9 +58,9 @@ class ActiveWorkoutStore(
         start(ActiveWorkout(name = exercise.name, cardio = listOf(block)))
     }
 
-    suspend fun startFromTemplate(template: TemplateEntity) {
+    suspend fun startFromTemplate(template: TemplateEntity, scheduleTurnId: String? = null) {
         val picks = repository.rotationPicks(template)
-        start(WorkoutEditing.workoutFromTemplate(template) { picks[it.id] })
+        start(WorkoutEditing.workoutFromTemplate(template) { picks[it.id] }.copy(scheduleTurnId = scheduleTurnId))
     }
 
     private fun start(workout: ActiveWorkout) {
@@ -86,7 +90,9 @@ class ActiveWorkoutStore(
         // The route must be on disk before the session that owns it is saved.
         routes.flush()
         if (syncTemplate && workout.templateId != null) repository.applyWorkoutToTemplate(workout.templateId, workout)
-        val id = repository.finishWorkout(workout)
+        val finished = repository.finishWorkout(workout)
+        if (finished?.nextUp != null) lastScheduled = finished
+        val id = finished?.id
         // Routes of activities that weren't kept have nothing to belong to.
         val kept = repository.workout(id ?: "").first()?.cardio.orEmpty().map { it.id }.toSet()
         clear()

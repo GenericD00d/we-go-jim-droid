@@ -65,6 +65,7 @@ private fun BodyPair(
                     fills = fills,
                     style = style,
                     selected = selected,
+                    showSubGroups = onTap != null,
                     onTap = onTap,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -89,7 +90,7 @@ private fun BodyPair(
 fun ExerciseBodyMap(primary: List<String>, secondary: List<String>) {
     val accent = MaterialTheme.colorScheme.primary
     val (p, s) = MuscleRegions.highlight(primary, secondary)
-    val fills = s.associateWith { accent.copy(alpha = 0.28f) } + p.associateWith { accent.copy(alpha = 0.88f) }
+    val fills = MuscleRegions.layered(s.associateWith { 0.28 } + p.associateWith { 0.88 }).mapValues { (_, v) -> accent.copy(alpha = v.toFloat()) }
     BodyPair(fills, height = 210)
 }
 
@@ -101,7 +102,8 @@ fun BodyHeatmap(scores: List<Pair<String, Double>>) {
         return
     }
     val hot = MaterialTheme.colorScheme.primary
-    val fills = MuscleRegions.regionScores(scores).mapValues { (_, v) -> hot.copy(alpha = (0.18 + 0.77 * v).toFloat()) }
+    val fills = MuscleRegions.layered(MuscleRegions.regionScores(scores).mapValues { (_, v) -> 0.22 + 0.68 * v })
+        .mapValues { (_, v) -> hot.copy(alpha = v.toFloat()) }
     BodyPair(fills, height = 190)
     Text(
         "Most worked: " + scores.take(3).joinToString { it.first },
@@ -140,11 +142,12 @@ fun BodyPartFilterDialog(
                     Text("Tap a muscle to filter exercises that train it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 item {
+                    val regions = selected?.let(MuscleRegions::selection).orEmpty()
                     BodyPair(
                         fills = emptyMap(),
                         height = 260,
-                        selected = selected?.let { MuscleRegions.regions(it).toSet() }.orEmpty(),
-                        onTap = { slug -> MuscleRegions.muscleFor(slug)?.takeIf { it in muscles }?.let { onSelect(if (it == selected) null else it) } },
+                        selected = regions,
+                        onTap = { slug -> MuscleRegions.muscleFor(slug, regions)?.takeIf { it in muscles }?.let { onSelect(if (it == selected) null else it) } },
                     )
                 }
                 item { OutlinedButton(onClick = { onSelect(null) }, Modifier.fillMaxWidth()) { Text("Any body part") } }

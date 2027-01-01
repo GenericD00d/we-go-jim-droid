@@ -110,6 +110,11 @@ fun NumberField(
                 return@TextField
             }
             selectAllPending = false
+            // "8.5" or "8-10" keeps the last whole number rather than joining the digits into 85 or 810.
+            if (integer && !input.text.trim().all(Char::isDigit)) {
+                field = input
+                return@TextField
+            }
             val cleaned = input.text.filter { it.isDigit() || (!integer && (it == '.' || it == ',')) }
             field = input.copy(text = cleaned, selection = if (cleaned == input.text) input.selection else TextRange(cleaned.length))
             onValueChange(parseDecimal(cleaned)?.let { if (integer) it.toInt().toDouble() else it }?.let { if (max != null) minOf(it, max) else it })
@@ -117,6 +122,7 @@ fun NumberField(
         modifier = modifier.onFocusChanged { state ->
             selectAllPending = state.isFocused
             if (state.isFocused) field = field.copy(selection = TextRange(0, field.text.length))
+            else if (integer && !field.text.all(Char::isDigit)) field = TextFieldValue(value?.let(::formatNumber) ?: "")
         },
         enabled = enabled,
         singleLine = true,

@@ -44,7 +44,7 @@ def emit(var, parts):
 
 
 front, back = parse('MaleFrontPaths'), parse('MaleBackPaths')
-header = '''// Generated from MuscleMap 1.6.4 (https://github.com/melihcolpan/MuscleMap).
+header = '''// Generated from MuscleMap 1.9.0 (https://github.com/melihcolpan/MuscleMap).
 // Copyright (c) 2026 Melih Colpan. MIT License; see licenses/MuscleMap-LICENSE.
 // Do not edit by hand; regenerate with scripts/gen_body_paths.py.
 @file:Suppress("LargeClass")

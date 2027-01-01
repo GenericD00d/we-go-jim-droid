@@ -19,7 +19,6 @@ import androidx.compose.material.icons.automirrored.filled.TrendingFlat
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -59,7 +58,6 @@ import com.wegojim.android.data.MuscleHeatmap
 import com.wegojim.android.data.SetFactEntity
 import com.wegojim.android.data.TrendMetric
 import com.wegojim.android.data.UserSettings
-import com.wegojim.android.data.WeeklyCoach
 import com.wegojim.android.data.WidgetKind
 import com.wegojim.android.data.WorkoutCompare
 import com.wegojim.android.data.WorkoutEntity
@@ -299,20 +297,7 @@ private fun DashboardCard(
                 }
             }
         }
-        WidgetKind.coachBrief -> {
-            val brief = remember(facts) { WeeklyCoach.build(facts) }
-            var follow by remember { mutableStateOf<String?>(null) }
-            SectionCard {
-                Text("COACH BRIEF", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                Text(brief.headline, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(follow ?: brief.body)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AssistChip(onClick = { follow = brief.whatImproved }, label = { Text("Improved") })
-                    AssistChip(onClick = { follow = brief.whatChanged }, label = { Text("Changed") })
-                    AssistChip(onClick = { follow = brief.whyFlat }, label = { Text("Flat?") })
-                }
-            }
-        }
+        WidgetKind.coachBrief -> CoachBriefCard(facts)
         WidgetKind.streaks -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatTile("Goal streak", plural(Consistency.goalStreakWeeks(workouts, settings.weeklyGoal), "wk"), Modifier.weight(1f))
             StatTile("Active weeks", Consistency.activeWeekStreak(workouts).toString(), Modifier.weight(1f))

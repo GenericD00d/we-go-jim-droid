@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material3.AlertDialog
@@ -70,7 +71,9 @@ fun StartScreen(nav: NavHostController) {
     val repo = context.app.repository
     val store = context.app.activeWorkout
     val scope = rememberCoroutineScope()
-    val templates by repo.templates.collectAsStateWithLifecycle(emptyList())
+    val loadedTemplates by repo.templates.collectAsStateWithLifecycle(null)
+    val templates = loadedTemplates.orEmpty()
+    val schedule by repo.schedule.collectAsStateWithLifecycle(null)
     val folders by repo.folders.collectAsStateWithLifecycle(emptyList())
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch { importTemplateUri(context, uri) }
@@ -82,6 +85,9 @@ fun StartScreen(nav: NavHostController) {
     val active by store.state.collectAsStateWithLifecycle()
 
     var preview by remember { mutableStateOf<TemplateEntity?>(null) }
+    var scheduleTurn by remember { mutableStateOf<String?>(null) }
+    var viewingSchedule by rememberSaveable { mutableStateOf(false) }
+    var editingSchedule by rememberSaveable { mutableStateOf(false) }
     var pickingCardio by remember { mutableStateOf(false) }
     var pendingStart by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
     var deleting by remember { mutableStateOf<TemplateEntity?>(null) }
@@ -125,6 +131,12 @@ fun StartScreen(nav: NavHostController) {
                     }
                 }
             }
+            // Wait for the templates, or every step would flash as unavailable.
+            schedule?.takeIf { loadedTemplates != null }?.let { s ->
+                item(key = "schedule") {
+                    ScheduleCard(s, templates, onStart = { scheduleTurn = s.turnId; preview = it }, onView = { viewingSchedule = true })
+                }
+            }
             item {
                 SectionHeader("Templates") {
                     IconButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) {
@@ -138,7 +150,14 @@ fun StartScreen(nav: NavHostController) {
                     }
                 }
             }
-            if (templates.isEmpty()) {
+            if (schedule == null && templates.isNotEmpty()) {
+                item(key = "create-schedule") {
+                    OutlinedButton(onClick = { editingSchedule = true }, Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Repeat, null); Spacer(Modifier.width(6.dp)); Text("Create Schedule")
+                    }
+                }
+            }
+            if (loadedTemplates?.isEmpty() == true) {
                 item {
                     EmptyState(
                         Icons.AutoMirrored.Filled.ViewList,
@@ -174,7 +193,7 @@ fun StartScreen(nav: NavHostController) {
                     items(list, key = { it.id }) { template ->
                         TemplateCard(
                             template = template,
-                            onClick = { preview = template },
+                            onClick = { scheduleTurn = null; preview = template },
                             onEdit = { nav.navigate(Routes.template(template.id)) },
                             onDuplicate = { scope.launch { repo.duplicateTemplate(template.id) } },
                             onShare = {
@@ -201,7 +220,8 @@ fun StartScreen(nav: NavHostController) {
                 template = template,
                 onStart = {
                     preview = null
-                    begin { store.startFromTemplate(template) }
+                    val turn = scheduleTurn
+                    begin { store.startFromTemplate(template, turn) }
                 },
                 onEdit = {
                     preview = null
@@ -209,6 +229,26 @@ fun StartScreen(nav: NavHostController) {
                 },
             )
         }
+    }
+
+    if (viewingSchedule) schedule?.let { s ->
+        ScheduleSheet(
+            schedule = s,
+            templates = templates,
+            onUpdate = { change -> scope.launch { repo.updateSchedule(change) } },
+            onEdit = { viewingSchedule = false; editingSchedule = true },
+            onRemove = { viewingSchedule = false; scope.launch { repo.deleteSchedule() } },
+            onDismiss = { viewingSchedule = false },
+        )
+    }
+    if (editingSchedule && loadedTemplates != null) {
+        ScheduleEditorDialog(
+            schedule = schedule,
+            templates = templates,
+            folders = folders,
+            onSave = { name, steps, startAt -> editingSchedule = false; scope.launch { repo.saveSchedule(name, steps, startAt) } },
+            onDismiss = { editingSchedule = false },
+        )
     }
 
     pendingStart?.let { action ->

@@ -30,10 +30,30 @@ object MuscleRegions {
         return p to (secondary.flatMap(::regions).toSet() - p)
     }
 
+    /** Artwork to outline for a selected muscle, without sub-groups that have a filter of their own (adductors). */
+    fun selection(muscle: String): Set<String> {
+        val regions = regions(muscle)
+        val mapped = byMuscle.values.flatten().toSet()
+        val inside = (BodySlugs.parent + BodySlugs.host).filter { (slug, owner) -> owner in regions && slug !in mapped }.keys
+        return regions.toSet() + inside
+    }
+
     /** The catalog muscle for a tapped region; sub-groups resolve through their parent. */
-    fun muscleFor(slug: String): String? {
-        val candidates = listOfNotNull(slug, BodySlugs.parent[slug])
+    fun muscleFor(slug: String, selected: Set<String> = emptySet()): String? {
+        // Rhomboids are only drawn while highlighted, so otherwise the tap landed on the visible trapezius.
+        if (slug == "rhomboids" && slug !in selected) return muscleFor("trapezius")
+        val candidates = listOfNotNull(slug, BodySlugs.parent[slug] ?: BodySlugs.host[slug])
         return candidates.firstNotNullOfOrNull { s -> byMuscle.entries.firstOrNull { s in it.value }?.key }
+    }
+
+    /**
+     * Rhomboids are painted over the trapezius. Tint the overlap only enough
+     * to reach the stronger of the two highlights.
+     */
+    fun layered(opacities: Map<String, Double>): Map<String, Double> {
+        val traps = opacities["trapezius"] ?: return opacities
+        val rhomboids = opacities["rhomboids"] ?: return opacities
+        return if (rhomboids <= traps) opacities - "rhomboids" else opacities + ("rhomboids" to (rhomboids - traps) / (1 - traps))
     }
 
     /** Per-region intensity from per-muscle heatmap scores (a region takes its strongest muscle). */

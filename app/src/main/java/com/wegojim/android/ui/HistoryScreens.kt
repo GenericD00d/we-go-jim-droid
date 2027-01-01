@@ -245,6 +245,14 @@ fun WorkoutDetailScreen(nav: NavHostController, workoutId: String, isSummary: Bo
                     )
                 }
             }
+            app.activeWorkout.lastScheduled?.takeIf { isSummary && it.id == w.id }?.nextUp?.let { next ->
+                item {
+                    SectionCard {
+                        Text("Next up", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Text(next, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
             // Cardio-only sessions skip the strength tiles (sets, volume, muscles) that would all read zero.
             val cardioOnly = w.exercises.isEmpty() && w.cardio.isNotEmpty()
             item {

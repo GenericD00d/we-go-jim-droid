@@ -23,6 +23,27 @@ class MuscleRegionsTest {
     }
 
     @Test
+    fun rearMapTapsResolveToTheVisibleMuscle() {
+        val back = MuscleRegions.selection("Back")
+        assertTrue("rotator-cuff" in back)
+        assertEquals("Back", MuscleRegions.muscleFor("rotator-cuff"))
+        assertEquals("Traps", MuscleRegions.muscleFor("rhomboids", MuscleRegions.selection("Traps")))
+        assertEquals("Back", MuscleRegions.muscleFor("rhomboids", back))
+        assertEquals("Adductors", MuscleRegions.muscleFor("adductors"))
+        assertTrue("adductors" !in MuscleRegions.selection("Hamstrings"))
+        assertTrue("rear-deltoid" in MuscleRegions.selection("Shoulders"))
+    }
+
+    @Test
+    fun overlappingTrapsAndRhomboidsReachTheStrongerHighlight() {
+        for ((traps, rhomboids) in listOf(0.28 to 0.28, 0.88 to 0.28, 0.28 to 0.88)) {
+            val layers = MuscleRegions.layered(mapOf("trapezius" to traps, "rhomboids" to rhomboids))
+            val drawn = 1 - (1 - layers.getValue("trapezius")) * (1 - (layers["rhomboids"] ?: 0.0))
+            assertEquals(maxOf(traps, rhomboids), drawn, 1e-9)
+        }
+    }
+
+    @Test
     fun regionTakesStrongestMuscle() {
         val scores = MuscleRegions.regionScores(listOf("Abs" to 0.4, "Back" to 1.0))
         assertEquals(0.4, scores.getValue("obliques"), 0.0)
@@ -34,8 +55,7 @@ class MuscleRegionsTest {
         val slugs = (BodyPaths.front + BodyPaths.back).map { it.slug }.toSet()
         val mapped = listOf("Biceps", "Shoulders", "Chest", "Back", "Quadriceps", "Hamstrings", "Glutes", "Triceps",
             "Calves", "Abs", "Forearms", "Traps", "Adductors").flatMap(MuscleRegions::regions)
-        // rhomboids is mapped (as on iOS) but MuscleMap only draws it on some bodies.
-        assertTrue((mapped - "rhomboids").all { it in slugs })
+        assertTrue(mapped.all { it in slugs })
         assertTrue((BodyPaths.front + BodyPaths.back).all { p -> p.all.all { it.startsWith("M") || it.startsWith("m") } })
     }
 }

@@ -4,6 +4,8 @@ import android.graphics.Region
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -32,7 +34,15 @@ object BodySlugs {
         "upper-trapezius" to "trapezius", "lower-trapezius" to "trapezius",
         "serratus" to "obliques", "ankles" to "feet", "adductors" to "hamstring", "neck" to "head",
     )
+    /** Regions inside a muscle they aren't part of (Muscle.regionHost); the cuff shows the upper back's highlight. */
+    val host = mapOf("rotator-cuff" to "upper-back")
     val cosmetic = setOf("head", "hair")
+
+    /** Sub-groups with no artwork of their own underneath, drawn even when sub-groups are hidden. */
+    val alwaysVisible = setOf("ankles", "adductors", "neck")
+
+    /** Drawn over the trapezius, and only while highlighted or selected. */
+    const val OVERLAY = "rhomboids"
 }
 
 /**
@@ -67,9 +77,10 @@ data class BodyMapStyle(
 /**
  * Give it a size; the body is scaled to fit and centred.
  *
- * Port of MuscleMap's BodyView/BodyRenderer with sub-groups shown: draws the
- * male front or back, fills muscles by slug (sub-groups inherit their parent's
- * fill) and reports taps on muscles.
+ * Port of MuscleMap's BodyView/BodyRenderer: draws the male front or back,
+ * fills muscles by slug (sub-groups inherit their parent's fill) and reports
+ * taps on muscles. Sub-groups lie on top of their parent, so translucent fills
+ * should leave [showSubGroups] off or the overlap is tinted twice.
  */
 @Composable
 fun BodyMap(
@@ -78,11 +89,14 @@ fun BodyMap(
     style: BodyMapStyle,
     modifier: Modifier = Modifier,
     selected: Set<String> = emptySet(),
+    showSubGroups: Boolean = false,
     description: String = if (side == BodySide.Front) "Front muscle map" else "Back muscle map",
     onTap: ((slug: String) -> Unit)? = null,
 ) {
     val parts = ParsedBody.of(side)
     val originX = if (side == BodySide.Front) BodyPaths.FRONT_X else BodyPaths.BACK_X
+    // The gesture block outlives recompositions, so read the latest callback through state.
+    val currentOnTap by rememberUpdatedState(onTap)
     var tapModifier: Modifier = Modifier
     if (onTap != null) {
         tapModifier = Modifier.pointerInput(side) {
@@ -94,9 +108,9 @@ fun BodyMap(
                 val y = ((tap.y - dy) / s + BodyPaths.Y).toInt()
                 // Sub-groups sit on top of their parents, so test them first (as MuscleMap does).
                 parts.filter { it.slug !in BodySlugs.cosmetic }
-                    .sortedByDescending { it.slug in BodySlugs.parent }
+                    .sortedByDescending { it.slug in BodySlugs.parent || it.slug == BodySlugs.OVERLAY }
                     .firstOrNull { part -> part.regions.any { it.contains(x, y) } }
-                    ?.let { onTap(it.slug) }
+                    ?.let { currentOnTap?.invoke(it.slug) }
             }
         }
     }
@@ -114,12 +128,15 @@ fun BodyMap(
         translate(dx, dy) {
             scale(s, s, pivot = Offset.Zero) {
                 parts.forEach { part ->
-                    val isSelected = part.slug in selected || BodySlugs.parent[part.slug] in selected
+                    val isSelected = part.slug in selected
+                    val owner = BodySlugs.parent[part.slug] ?: BodySlugs.host[part.slug]
+                    if (!showSubGroups && part.slug in BodySlugs.parent && part.slug !in BodySlugs.alwaysVisible) return@forEach
+                    if (part.slug == BodySlugs.OVERLAY && !isSelected && part.slug !in fills) return@forEach
                     val fill = when {
                         part.slug == "hair" -> style.hair
                         part.slug == "head" -> style.head
                         isSelected -> style.selectedFill
-                        else -> fills[part.slug] ?: BodySlugs.parent[part.slug]?.let { fills[it] } ?: style.defaultFill
+                        else -> fills[part.slug] ?: owner?.let { fills[it] } ?: style.defaultFill
                     }
                     part.paths.forEach { path ->
                         drawPath(path, fill)

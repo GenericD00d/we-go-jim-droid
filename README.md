@@ -20,6 +20,8 @@ Jetpack Compose and keeps the iOS app's behaviour, formulas and template file fo
 
 - **Plan reusable workouts.** Templates in folders with warm-up and working sets, rep ranges, loads,
   rest timers, dropsets, two-exercise supersets, rotating alternative exercises and cardio blocks.
+- **Follow a schedule.** Put templates in a repeating order, such as Push, Pull, Legs. Start shows what's next,
+  and saving a workout started from the schedule moves it on. Skip a step or pick another one at any time.
 - **Log without losing context.** Start empty or from a template, see last session's numbers with
   *Fill Last*, get training guidance (warm-ups, rep targets, when to change the load), and run rest timers
   that notify on time in the background. Supersets guide you round by round (A1, A2, rest) and jump to
@@ -45,6 +47,8 @@ Jetpack Compose and keeps the iOS app's behaviour, formulas and template file fo
   weekly streaks, with playful milestone celebrations, a goal catalog, yearly stats and a shareable
   *My Year in Training* recap. Share any PR or milestone as an image. Everything is rebuilt from your
   history; nothing extra is stored.
+- **Coach Brief.** Your last seven days against the six latest earlier seven-day periods you trained in:
+  workouts, lifting volume and average work per session for each lift.
 - **Profile dashboard.** Configurable cards for weekly goal, coach brief, streaks, PRs, muscle heatmap,
   consistency calendar, top exercises, exercise trends and calories, plus an avatar, 39 athlete types and
   six themes (with a December-only one).
@@ -93,7 +97,7 @@ Requires JDK 17 and the Android SDK (compileSdk 36).
 | MuscleMap Swift package | Same artwork, generated into Kotlin by `scripts/gen_body_paths.py` |
 | Exercise images fetched from an online catalog | Not included; the bundled catalog has no images |
 
-This port follows the iOS app up to version 1.5.1. iOS-only items such as App Store review prompts
+This port follows the iOS app up to version 1.6.0. iOS-only items such as App Store review prompts
 are out of scope.
 
 ## Architecture
@@ -106,7 +110,8 @@ restored, projected or summarised lives in `data/`.
   - `WorkoutEditor` and `WorkoutEditing`: structure edits shared by the live workout and history editing.
   - Ports of the iOS services:
     - `PerformanceMath`: Epley e1RM and unit normalisation.
-    - `Analytics`: workout comparison, muscle heatmap, calorie estimator, trends, streaks and the weekly coach.
+    - `Analytics`: workout comparison, muscle heatmap, calorie estimator, trends, streaks and the Coach Brief.
+    - `Schedule`: the repeating template order and its rules.
     - `TrainingGuidance`.
     - `Transfer`: `.wgjtemplate` files and backups.
 - `ui/` holds the Compose screens. `ui/body/` is the muscle map renderer and the region mapping.

@@ -148,6 +148,8 @@ data class CardioBlock(
 data class ActiveWorkout(
     val id: String = newId(),
     val templateId: String? = null,
+    /** The schedule turn this was started from; finishing it moves the schedule on. */
+    val scheduleTurnId: String? = null,
     val name: String,
     val startedAt: Long = System.currentTimeMillis(),
     val notes: String = "",
